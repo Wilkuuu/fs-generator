@@ -64,20 +64,32 @@
                     <section class="control-group">
                         <h3>Parametry</h3>
                         <label>
-                            Częstotliwość (ms)
-                            <input type="range" id="sample-rate" min="33" max="500" value="100" step="1">
-                            <span id="sample-rate-val">100</span>
-                        </label>
-                        <label>
                             Wygładzanie
                             <input type="range" id="smoothing" min="3" max="51" value="15" step="2">
                             <span id="smoothing-val">15</span>
                         </label>
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="invert-y" checked> Odwróć oś Y
+                        <label>
+                            Min. odległość peaków (ms)
+                            <input type="range" id="peak-distance" min="50" max="1000" value="150" step="10">
+                            <span id="peak-distance-val">150</span>
+                        </label>
+                        <label>
+                            Czułość peaków
+                            <input type="range" id="peak-prominence" min="0.005" max="0.2" value="0.02" step="0.005">
+                            <span id="peak-prominence-val">0.020</span>
+                        </label>
+                        <label>
+                            Filtr dryfu (Hz)
+                            <input type="range" id="highpass" min="0.02" max="1.0" value="0.1" step="0.01">
+                            <span id="highpass-val">0.10</span>
+                        </label>
+                        <label>
+                            Wzmocnienie ruchu
+                            <input type="range" id="amplify" min="0.5" max="5.0" value="1.0" step="0.1">
+                            <span id="amplify-val">1.0</span>
                         </label>
                         <label class="checkbox-label">
-                            <input type="checkbox" id="normalize" checked> Normalizuj zakres
+                            <input type="checkbox" id="invert-y" checked> Odwróć oś Y
                         </label>
                     </section>
 

@@ -33,12 +33,17 @@ class App {
         this.progressText = document.getElementById('progress-text');
         this.processingInfo = document.getElementById('processing-info');
         this.trackingGroup = document.getElementById('tracking-group');
-        this.sampleRate = document.getElementById('sample-rate');
-        this.sampleRateVal = document.getElementById('sample-rate-val');
         this.smoothing = document.getElementById('smoothing');
         this.smoothingVal = document.getElementById('smoothing-val');
+        this.peakDistance = document.getElementById('peak-distance');
+        this.peakDistanceVal = document.getElementById('peak-distance-val');
+        this.peakProminence = document.getElementById('peak-prominence');
+        this.peakProminenceVal = document.getElementById('peak-prominence-val');
+        this.highpass = document.getElementById('highpass');
+        this.highpassVal = document.getElementById('highpass-val');
+        this.amplify = document.getElementById('amplify');
+        this.amplifyVal = document.getElementById('amplify-val');
         this.invertY = document.getElementById('invert-y');
-        this.normalize = document.getElementById('normalize');
         this.btnGenerate = document.getElementById('btn-generate');
         this.btnExport = document.getElementById('btn-export');
         this.btnNewVideo = document.getElementById('btn-new-video');
@@ -101,11 +106,20 @@ class App {
 
         this.player.enableLandmarkClick(true);
 
-        this.sampleRate.addEventListener('input', () => {
-            this.sampleRateVal.textContent = this.sampleRate.value;
-        });
         this.smoothing.addEventListener('input', () => {
             this.smoothingVal.textContent = this.smoothing.value;
+        });
+        this.peakDistance.addEventListener('input', () => {
+            this.peakDistanceVal.textContent = this.peakDistance.value;
+        });
+        this.peakProminence.addEventListener('input', () => {
+            this.peakProminenceVal.textContent = parseFloat(this.peakProminence.value).toFixed(3);
+        });
+        this.highpass.addEventListener('input', () => {
+            this.highpassVal.textContent = parseFloat(this.highpass.value).toFixed(2);
+        });
+        this.amplify.addEventListener('input', () => {
+            this.amplifyVal.textContent = parseFloat(this.amplify.value).toFixed(1);
         });
 
         this.btnGenerate.addEventListener('click', () => this._generate());
@@ -233,13 +247,15 @@ class App {
             const groupValue = this.trackingGroup.value;
             const config = {
                 axis: 'y',
-                sample_rate_ms: parseInt(this.sampleRate.value),
                 smoothing_window: parseInt(this.smoothing.value),
                 smoothing_poly: 3,
                 invert: this.invertY.checked,
-                normalize: this.normalize.checked,
                 range_min: 0,
                 range_max: 99,
+                peak_min_distance_ms: parseInt(this.peakDistance.value),
+                peak_prominence: parseFloat(this.peakProminence.value),
+                highpass_cutoff: parseFloat(this.highpass.value),
+                stroke_amplify: parseFloat(this.amplify.value),
             };
 
             if (groupValue === 'auto') {

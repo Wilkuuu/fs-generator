@@ -29,13 +29,15 @@ class GenerateRequest(BaseModel):
     landmark_group: Optional[str] = None
     landmark_ids: Optional[list[int]] = None
     axis: str = "y"
-    sample_rate_ms: int = 100
     smoothing_window: int = 15
     smoothing_poly: int = 3
     invert: bool = True
-    normalize: bool = True
     range_min: int = 0
     range_max: int = 99
+    peak_min_distance_ms: int = 150
+    peak_prominence: float = 0.02
+    highpass_cutoff: float = 0.1
+    stroke_amplify: float = 1.0
 
 
 class EditRequest(BaseModel):
@@ -192,13 +194,15 @@ async def generate_funscript(video_id: str, req: GenerateRequest):
     curve = PoseTracker.extract_tracking_curve(result, lm_ids, axis=req.axis)
 
     config = FunscriptConfig(
-        sample_rate_ms=req.sample_rate_ms,
         smoothing_window=req.smoothing_window,
         smoothing_poly=req.smoothing_poly,
         invert=req.invert,
-        normalize=req.normalize,
         range_min=req.range_min,
         range_max=req.range_max,
+        peak_min_distance_ms=req.peak_min_distance_ms,
+        peak_prominence=req.peak_prominence,
+        highpass_cutoff=req.highpass_cutoff,
+        stroke_amplify=req.stroke_amplify,
     )
     generator = FunscriptGenerator(config)
     funscript = generator.generate(curve)
