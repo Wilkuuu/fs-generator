@@ -1,0 +1,319 @@
+import { VideoPlayer } from './videoPlayer.js';
+import { Timeline } from './timeline.js';
+import * as api from './api.js';
+
+class App {
+    constructor() {
+        this.videoId = null;
+        this.landmarksInfo = null;
+        this.suggestedGroup = null;
+        this.currentFunscript = null;
+        this.videoFilename = null;
+
+        this.player = new VideoPlayer(
+            document.getElementById('video-player'),
+            document.getElementById('pose-overlay'),
+            document.getElementById('video-seek'),
+        );
+
+        this.timeline = new Timeline(document.getElementById('timeline-canvas'));
+
+        this._cacheElements();
+        this._bindEvents();
+        this._loadLandmarksInfo();
+    }
+
+    _cacheElements() {
+        this.uploadOverlay = document.getElementById('upload-overlay');
+        this.processingOverlay = document.getElementById('processing-overlay');
+        this.workspace = document.getElementById('workspace');
+        this.dropZone = document.getElementById('drop-zone');
+        this.fileInput = document.getElementById('file-input');
+        this.progressFill = document.getElementById('progress-fill');
+        this.progressText = document.getElementById('progress-text');
+        this.processingInfo = document.getElementById('processing-info');
+        this.trackingGroup = document.getElementById('tracking-group');
+        this.sampleRate = document.getElementById('sample-rate');
+        this.sampleRateVal = document.getElementById('sample-rate-val');
+        this.smoothing = document.getElementById('smoothing');
+        this.smoothingVal = document.getElementById('smoothing-val');
+        this.invertY = document.getElementById('invert-y');
+        this.normalize = document.getElementById('normalize');
+        this.btnGenerate = document.getElementById('btn-generate');
+        this.btnExport = document.getElementById('btn-export');
+        this.btnNewVideo = document.getElementById('btn-new-video');
+        this.btnPlayPause = document.getElementById('btn-play-pause');
+        this.videoTime = document.getElementById('video-time');
+        this.videoSeek = document.getElementById('video-seek');
+        this.selectedLandmarkInfo = document.getElementById('selected-landmark-info');
+
+        this.statFrames = document.getElementById('stat-frames');
+        this.statFps = document.getElementById('stat-fps');
+        this.statDuration = document.getElementById('stat-duration');
+        this.statActions = document.getElementById('stat-actions');
+    }
+
+    _bindEvents() {
+        this.dropZone.addEventListener('click', () => this.fileInput.click());
+        this.fileInput.addEventListener('change', (e) => {
+            if (e.target.files[0]) this._handleFile(e.target.files[0]);
+        });
+
+        this.dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            this.dropZone.classList.add('dragover');
+        });
+        this.dropZone.addEventListener('dragleave', () => {
+            this.dropZone.classList.remove('dragover');
+        });
+        this.dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            this.dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files[0]) this._handleFile(e.dataTransfer.files[0]);
+        });
+
+        this.btnPlayPause.addEventListener('click', () => {
+            this.player.togglePlay();
+            this.btnPlayPause.textContent = this.player.paused ? '\u25B6' : '\u275A\u275A';
+        });
+
+        this.videoSeek.addEventListener('input', () => {
+            const time = (this.videoSeek.value / 100) * this.player.duration;
+            this.player.seek(time);
+        });
+
+        this.player.onTimeUpdate = (current, duration) => {
+            this.videoTime.textContent = `${this._formatTime(current)} / ${this._formatTime(duration)}`;
+            if (!this.videoSeek.matches(':active')) {
+                this.videoSeek.value = duration ? (current / duration) * 100 : 0;
+            }
+            this.timeline.setPlayhead(current * 1000);
+        };
+
+        this.player.onLandmarkClick = (idx) => {
+            this.trackingGroup.value = `landmark_${idx}`;
+            const name = this.landmarksInfo?.landmark_names?.[idx] || `Landmark ${idx}`;
+            this.selectedLandmarkInfo.textContent = `Wybrany: ${name} (#${idx})`;
+            this.player.setActiveLandmarks([idx]);
+
+            this._addCustomLandmarkOption(idx, name);
+        };
+
+        this.player.enableLandmarkClick(true);
+
+        this.sampleRate.addEventListener('input', () => {
+            this.sampleRateVal.textContent = this.sampleRate.value;
+        });
+        this.smoothing.addEventListener('input', () => {
+            this.smoothingVal.textContent = this.smoothing.value;
+        });
+
+        this.btnGenerate.addEventListener('click', () => this._generate());
+        this.btnExport.addEventListener('click', () => this._export());
+        this.btnNewVideo.addEventListener('click', () => this._reset());
+
+        document.getElementById('btn-zoom-in').addEventListener('click', () => this.timeline.zoomIn());
+        document.getElementById('btn-zoom-out').addEventListener('click', () => this.timeline.zoomOut());
+        document.getElementById('btn-zoom-fit').addEventListener('click', () => this.timeline.zoomFit());
+
+        this.timeline.onSeek = (ms) => {
+            this.player.seek(ms / 1000);
+        };
+
+        this.timeline.onChange = (actions) => {
+            this.currentFunscript = { ...this.currentFunscript, actions };
+            this.statActions.textContent = actions.length;
+        };
+    }
+
+    async _loadLandmarksInfo() {
+        try {
+            this.landmarksInfo = await api.getLandmarksInfo();
+            this._populateGroups();
+        } catch (e) {
+            console.error('Failed to load landmarks info:', e);
+        }
+    }
+
+    _populateGroups() {
+        const groups = this.landmarksInfo.simplified_groups;
+        for (const [key, info] of Object.entries(groups)) {
+            const opt = document.createElement('option');
+            opt.value = key;
+            opt.textContent = info.label;
+            this.trackingGroup.appendChild(opt);
+        }
+    }
+
+    _addCustomLandmarkOption(idx, name) {
+        const value = `landmark_${idx}`;
+        let opt = this.trackingGroup.querySelector(`option[value="${value}"]`);
+        if (!opt) {
+            opt = document.createElement('option');
+            opt.value = value;
+            this.trackingGroup.appendChild(opt);
+        }
+        opt.textContent = `${name} (#${idx})`;
+        this.trackingGroup.value = value;
+    }
+
+    async _handleFile(file) {
+        this.videoFilename = file.name;
+        this._showScreen('processing');
+
+        try {
+            const { video_id } = await api.uploadVideo(file);
+            this.videoId = video_id;
+            this._startProcessing();
+        } catch (e) {
+            alert('Błąd uploadu: ' + e.message);
+            this._showScreen('upload');
+        }
+    }
+
+    _startProcessing() {
+        this.progressFill.style.width = '0%';
+        this.progressText.textContent = '0%';
+        this.processingInfo.textContent = 'Inicjalizacja MediaPipe...';
+
+        api.connectProcessingWS(this.videoId, {
+            onProgress: (data) => {
+                this.progressFill.style.width = data.percent + '%';
+                this.progressText.textContent = Math.round(data.percent) + '%';
+                this.processingInfo.textContent =
+                    `Klatka ${data.frame} / ${data.total} | ${this._formatTime(data.timestamp_ms / 1000)}`;
+            },
+            onComplete: (data) => {
+                this.suggestedGroup = data.suggested_group;
+                this._onProcessingComplete(data);
+            },
+            onError: (msg) => {
+                alert('Błąd przetwarzania: ' + msg);
+                this._showScreen('upload');
+            },
+        });
+    }
+
+    async _onProcessingComplete(info) {
+        this.statFrames.textContent = info.total_tracked_frames;
+        this.statFps.textContent = Math.round(info.fps);
+        this.statDuration.textContent = this._formatTime(info.duration_ms / 1000);
+
+        this.player.loadVideo(api.getVideoUrl(this.videoId));
+        this.timeline.setDuration(info.duration_ms);
+
+        if (this.suggestedGroup) {
+            this.trackingGroup.value = this.suggestedGroup;
+        }
+
+        try {
+            const landmarkData = await api.getAllLandmarks(this.videoId);
+            this.player.setLandmarkData(landmarkData);
+
+            const groups = this.landmarksInfo?.simplified_groups || {};
+            const group = groups[this.suggestedGroup];
+            if (group) {
+                this.player.setActiveLandmarks(group.landmarks);
+                this.selectedLandmarkInfo.textContent =
+                    `Auto: ${group.label}`;
+            }
+        } catch (e) {
+            console.error('Failed to load landmark data:', e);
+        }
+
+        this._showScreen('workspace');
+        await this._generate();
+    }
+
+    async _generate() {
+        this.btnGenerate.disabled = true;
+        this.btnGenerate.textContent = 'Generowanie...';
+
+        try {
+            const groupValue = this.trackingGroup.value;
+            const config = {
+                axis: 'y',
+                sample_rate_ms: parseInt(this.sampleRate.value),
+                smoothing_window: parseInt(this.smoothing.value),
+                smoothing_poly: 3,
+                invert: this.invertY.checked,
+                normalize: this.normalize.checked,
+                range_min: 0,
+                range_max: 99,
+            };
+
+            if (groupValue === 'auto') {
+                // backend auto-detects
+            } else if (groupValue.startsWith('landmark_')) {
+                config.landmark_ids = [parseInt(groupValue.replace('landmark_', ''))];
+            } else {
+                config.landmark_group = groupValue;
+            }
+
+            const result = await api.generateFunscript(this.videoId, config);
+            this.currentFunscript = result.funscript;
+
+            this.timeline.setActions(result.funscript.actions);
+            this.statActions.textContent = result.funscript.actions.length;
+            this.btnExport.disabled = false;
+        } catch (e) {
+            alert('Błąd generowania: ' + e.message);
+        } finally {
+            this.btnGenerate.disabled = false;
+            this.btnGenerate.textContent = 'Generuj Funscript';
+        }
+    }
+
+    async _export() {
+        if (!this.currentFunscript) return;
+
+        try {
+            const data = this.currentFunscript;
+            data.actions = this.timeline.getActions();
+
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const baseName = this.videoFilename
+                ? this.videoFilename.replace(/\.[^/.]+$/, '')
+                : 'output';
+            a.href = url;
+            a.download = `${baseName}.funscript`;
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch (e) {
+            alert('Błąd eksportu: ' + e.message);
+        }
+    }
+
+    _reset() {
+        this.videoId = null;
+        this.currentFunscript = null;
+        this.player.setLandmarkData(null);
+        this.timeline.setActions([]);
+        this.btnExport.disabled = true;
+        this.selectedLandmarkInfo.textContent = '';
+
+        const customs = this.trackingGroup.querySelectorAll('option[value^="landmark_"]');
+        customs.forEach(o => o.remove());
+
+        this._showScreen('upload');
+    }
+
+    _showScreen(screen) {
+        this.uploadOverlay.classList.toggle('hidden', screen !== 'upload');
+        this.processingOverlay.classList.toggle('hidden', screen !== 'processing');
+        this.workspace.classList.toggle('hidden', screen !== 'workspace');
+    }
+
+    _formatTime(seconds) {
+        if (!seconds || !isFinite(seconds)) return '0:00';
+        const min = Math.floor(seconds / 60);
+        const sec = Math.floor(seconds % 60);
+        return `${min}:${sec.toString().padStart(2, '0')}`;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    window.app = new App();
+});

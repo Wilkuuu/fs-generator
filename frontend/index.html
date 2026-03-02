@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FS Generator</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <header>
+        <h1>FS Generator</h1>
+        <span class="version">v0.1 MVP</span>
+    </header>
+
+    <main>
+        <!-- Upload overlay -->
+        <div id="upload-overlay" class="overlay">
+            <div class="upload-box" id="drop-zone">
+                <div class="upload-icon">&#9654;</div>
+                <p>Przeciągnij plik wideo tutaj</p>
+                <p class="upload-hint">lub kliknij, aby wybrać plik</p>
+                <input type="file" id="file-input" accept="video/*" hidden>
+                <div class="upload-formats">MP4, AVI, MKV, MOV &bull; do 20 min</div>
+            </div>
+        </div>
+
+        <!-- Processing overlay -->
+        <div id="processing-overlay" class="overlay hidden">
+            <div class="processing-box">
+                <h2>Przetwarzanie wideo...</h2>
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <div class="progress-text" id="progress-text">0%</div>
+                <div class="processing-info" id="processing-info"></div>
+            </div>
+        </div>
+
+        <!-- Main workspace -->
+        <div id="workspace" class="hidden">
+            <div class="workspace-top">
+                <div class="video-container">
+                    <video id="video-player" crossorigin="anonymous"></video>
+                    <canvas id="pose-overlay"></canvas>
+                    <div class="video-controls">
+                        <button id="btn-play-pause" title="Play/Pause">&#9654;</button>
+                        <span id="video-time">0:00 / 0:00</span>
+                        <input type="range" id="video-seek" min="0" max="100" step="0.1" value="0">
+                    </div>
+                </div>
+
+                <div class="controls-panel">
+                    <section class="control-group">
+                        <h3>Punkt śledzenia</h3>
+                        <select id="tracking-group">
+                            <option value="auto">Auto (najlepszy)</option>
+                        </select>
+                        <div class="landmark-click-hint">
+                            Lub kliknij na landmark w wideo
+                        </div>
+                        <div id="selected-landmark-info" class="info-badge"></div>
+                    </section>
+
+                    <section class="control-group">
+                        <h3>Parametry</h3>
+                        <label>
+                            Częstotliwość (ms)
+                            <input type="range" id="sample-rate" min="33" max="500" value="100" step="1">
+                            <span id="sample-rate-val">100</span>
+                        </label>
+                        <label>
+                            Wygładzanie
+                            <input type="range" id="smoothing" min="3" max="51" value="15" step="2">
+                            <span id="smoothing-val">15</span>
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="invert-y" checked> Odwróć oś Y
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="normalize" checked> Normalizuj zakres
+                        </label>
+                    </section>
+
+                    <section class="control-group">
+                        <h3>Akcje</h3>
+                        <button id="btn-generate" class="btn-primary">Generuj Funscript</button>
+                        <button id="btn-export" class="btn-secondary" disabled>Eksportuj .funscript</button>
+                        <button id="btn-new-video" class="btn-outline">Nowe wideo</button>
+                    </section>
+
+                    <section class="control-group">
+                        <h3>Statystyki</h3>
+                        <div id="stats" class="stats-grid">
+                            <span>Klatki:</span><span id="stat-frames">-</span>
+                            <span>FPS:</span><span id="stat-fps">-</span>
+                            <span>Czas:</span><span id="stat-duration">-</span>
+                            <span>Punkty:</span><span id="stat-actions">-</span>
+                        </div>
+                    </section>
+                </div>
+            </div>
+
+            <div class="timeline-container">
+                <div class="timeline-toolbar">
+                    <button id="btn-zoom-in" title="Przybliż">+</button>
+                    <button id="btn-zoom-out" title="Oddal">-</button>
+                    <button id="btn-zoom-fit" title="Dopasuj">Fit</button>
+                    <span class="timeline-hint">Klik = dodaj punkt | Przeciągnij = przesuń | Del = usuń</span>
+                </div>
+                <canvas id="timeline-canvas"></canvas>
+            </div>
+        </div>
+    </main>
+
+    <script type="module" src="/js/app.js"></script>
+</body>
+</html>
