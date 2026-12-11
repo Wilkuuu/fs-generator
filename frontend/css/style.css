@@ -380,8 +380,18 @@ input[type="checkbox"] {
     color: var(--success);
 }
 
-.param-peak.hidden-param {
-    display: none;
+.param-peak.param-inactive {
+    opacity: 0.55;
+}
+
+.param-peak.param-inactive input {
+    pointer-events: auto;
+}
+
+.param-mode-hint {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    font-weight: normal;
 }
 
 .video-roi-bar {

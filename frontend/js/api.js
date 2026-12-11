@@ -39,13 +39,36 @@ export async function generateFunscript(videoId, config) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(config),
     });
-    if (!res.ok) throw new Error(`Generate failed: ${res.statusText}`);
+    if (!res.ok) {
+        let detail = res.statusText;
+        try {
+            const body = await res.json();
+            detail = body.detail || JSON.stringify(body);
+        } catch (_) { /* ignore */ }
+        throw new Error(`Generate failed: ${detail}`);
+    }
+    return res.json();
+}
+
+export async function startObjectTrack(videoId, payload) {
+    const res = await fetch(`${BASE}/api/track-object/${videoId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`Track object failed: ${res.statusText}`);
     return res.json();
 }
 
 export async function getObjectTrackProgress(videoId) {
     const res = await fetch(`${BASE}/api/object-track-progress/${videoId}`);
     if (!res.ok) throw new Error(`Progress failed: ${res.statusText}`);
+    return res.json();
+}
+
+export async function getPoseStatus(videoId) {
+    const res = await fetch(`${BASE}/api/pose-status/${videoId}`);
+    if (!res.ok) throw new Error(`Pose status failed: ${res.statusText}`);
     return res.json();
 }
 

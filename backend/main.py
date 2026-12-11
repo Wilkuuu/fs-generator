@@ -19,7 +19,8 @@ from backend.funscript import FunscriptGenerator, FunscriptConfig, auto_detect_b
 from backend.object_tracker import (
     ObjectRoi,
     track_object,
-    extract_relative_curve,
+    extract_limb_object_curve,
+    extract_contact_object_curve,
     object_path_for_overlay,
     roi_cache_key,
 )
@@ -43,7 +44,7 @@ class GenerateRequest(BaseModel):
     landmark_group: Optional[str] = None
     landmark_ids: Optional[list[int]] = None
     axis: str = "y"
-    mode: str = "landmark"  # "landmark" | "relative"
+    mode: str = "landmark"  # "landmark" | "relative" | "object-relative"
     object_roi: Optional[ObjectRoiModel] = None
     roi_time_ms: float = 0.0
     smoothing_window: int = 15
@@ -59,6 +60,118 @@ class GenerateRequest(BaseModel):
 
 class EditRequest(BaseModel):
     edits: list[dict]
+
+
+class TrackObjectRequest(BaseModel):
+    object_roi: ObjectRoiModel
+    roi_time_ms: float = 0.0
+    landmark_ids: Optional[list[int]] = None
+    landmark_group: Optional[str] = None
+
+
+def _resolve_landmark_ids(session: dict, landmark_ids, landmark_group) -> list[int]:
+    result = session.get("tracking_result")
+    if landmark_ids:
+        return landmark_ids
+    if landmark_group and landmark_group in SIMPLIFIED_GROUPS:
+        return SIMPLIFIED_GROUPS[landmark_group]["landmarks"]
+    if result:
+        best = auto_detect_best_landmark(result, SIMPLIFIED_GROUPS)
+        return SIMPLIFIED_GROUPS[best]["landmarks"]
+    return [16]  # right wrist fallback
+
+
+def _start_object_track_job(
+    session: dict,
+    video_id: str,
+    roi: ObjectRoi,
+    roi_time_ms: float,
+    landmark_ids: Optional[list[int]] = None,
+) -> dict:
+    """Launch CSRT object track (penis/dildo ROI) for full video.
+
+    roi_time_ms = seed frame where the user drew the box; tracking covers
+    the whole clip (pre-seed frames hold the initial bbox).
+    """
+    lm_ids = landmark_ids or []
+    cache_key = roi_cache_key(roi, roi_time_ms, lm_ids or None)
+    existing = session.get("object_track")
+    if session.get("object_track_key") == cache_key and existing is not None:
+        return {
+            "status": "done",
+            "cached": True,
+            "percent": 100.0,
+            "mode": existing.mode,
+        }
+
+    progress = session.get("object_track_progress") or {}
+    if (
+        progress.get("status") == "running"
+        and session.get("object_track_key_pending") == cache_key
+    ):
+        return {"status": "running", "cached": False, "percent": progress.get("percent", 0.0)}
+
+    session["object_track_key_pending"] = cache_key
+    session["object_track_progress"] = {
+        "status": "running",
+        "frame": 0,
+        "total": 0,
+        "percent": 0.0,
+    }
+
+    logger.info(
+        "Starting object (penis/dildo) track for %s (roi_time_ms=%.1f)",
+        video_id, roi_time_ms,
+    )
+
+    def on_obj_progress(frame_idx, total_frames, percent):
+        session["object_track_progress"] = {
+            "status": "running",
+            "frame": int(frame_idx),
+            "total": int(total_frames),
+            "percent": round(float(percent), 1),
+        }
+
+    def job():
+        try:
+            result = track_object(
+                session["filepath"],
+                roi,
+                start_time_ms=roi_time_ms,
+                on_progress=on_obj_progress,
+                target_track_fps=8.0,
+            )
+            session["object_track"] = result
+            session["object_track_key"] = cache_key
+            session["object_track_key_pending"] = None
+            session["object_track_progress"] = {
+                "status": "done",
+                "frame": session["object_track_progress"].get("total", 0),
+                "total": session["object_track_progress"].get("total", 0),
+                "percent": 100.0,
+                "mode": result.mode,
+                "degraded": result.degraded,
+            }
+            logger.info(
+                "Object track finished for %s mode=%s degraded=%s",
+                video_id, result.mode, result.degraded,
+            )
+            return result
+        except Exception as e:
+            logger.exception("Object track failed for %s", video_id)
+            session["object_track_key_pending"] = None
+            session["object_track_progress"] = {
+                "status": "error",
+                "frame": 0,
+                "total": 0,
+                "percent": 0.0,
+                "message": str(e),
+            }
+            raise
+
+    loop = asyncio.get_event_loop()
+    loop.run_in_executor(None, job)
+    return {"status": "running", "cached": False, "percent": 0.0}
 
 
 # --- API Routes ---
@@ -81,6 +194,7 @@ async def upload_video(file: UploadFile = File(...)):
         "funscript": None,
         "object_track": None,
         "object_track_key": None,
+        "object_track_key_pending": None,
         "object_track_progress": None,
     }
 
@@ -198,16 +312,16 @@ async def process_video_ws(websocket: WebSocket, video_id: str):
 @app.post("/api/generate/{video_id}")
 async def generate_funscript(video_id: str, req: GenerateRequest):
     session = sessions.get(video_id)
-    if not session or not session.get("tracking_result"):
-        raise HTTPException(400, "Video not processed yet")
+    if not session:
+        raise HTTPException(404, "Video not found")
 
-    result: TrackingResult = session["tracking_result"]
-
+    result = session.get("tracking_result")
+    lm_ids: list[int] = []
     if req.landmark_ids:
         lm_ids = req.landmark_ids
     elif req.landmark_group and req.landmark_group in SIMPLIFIED_GROUPS:
         lm_ids = SIMPLIFIED_GROUPS[req.landmark_group]["landmarks"]
-    else:
+    elif result is not None:
         best = auto_detect_best_landmark(result, SIMPLIFIED_GROUPS)
         lm_ids = SIMPLIFIED_GROUPS[best]["landmarks"]
 
@@ -228,11 +342,19 @@ async def generate_funscript(video_id: str, req: GenerateRequest):
     object_mode = None
     object_degraded = False
 
-    if req.mode == "relative":
+    use_object = req.mode in ("object-relative", "relative") or req.object_roi is not None
+    if use_object:
         if not req.object_roi:
-            raise HTTPException(400, "object_roi required for relative mode")
+            raise HTTPException(400, "object_roi required (zaznacz penis/dildo)")
         if req.object_roi.w <= 0 or req.object_roi.h <= 0:
             raise HTTPException(400, "object_roi must have positive w/h")
+        if result is None:
+            raise HTTPException(
+                409,
+                "Pose (MediaPipe) jeszcze niegotowe — poczekaj na przetworzenie ciała",
+            )
+        if not lm_ids:
+            lm_ids = [16]  # right wrist
 
         roi = ObjectRoi(
             x=req.object_roi.x,
@@ -240,67 +362,37 @@ async def generate_funscript(video_id: str, req: GenerateRequest):
             w=req.object_roi.w,
             h=req.object_roi.h,
         )
-        cache_key = roi_cache_key(roi, req.roi_time_ms)
+        cache_key = roi_cache_key(roi, req.roi_time_ms, lm_ids or None)
         object_track = session.get("object_track")
         if session.get("object_track_key") != cache_key or object_track is None:
-            logger.info(
-                "Starting object track for %s (roi_time_ms=%.1f)",
-                video_id, req.roi_time_ms,
-            )
-            session["object_track_progress"] = {
-                "status": "running",
-                "frame": 0,
-                "total": result.frame_count,
-                "percent": 0.0,
-            }
-
-            def on_obj_progress(frame_idx, total_frames, percent):
-                session["object_track_progress"] = {
-                    "status": "running",
-                    "frame": frame_idx,
-                    "total": total_frames,
-                    "percent": round(percent, 1),
-                }
-
-            loop = asyncio.get_event_loop()
-            try:
-                object_track = await loop.run_in_executor(
-                    None,
-                    lambda: track_object(
-                        session["filepath"],
-                        roi,
-                        start_time_ms=req.roi_time_ms,
-                        on_progress=on_obj_progress,
-                    ),
+            progress = session.get("object_track_progress") or {}
+            if progress.get("status") == "running":
+                raise HTTPException(
+                    409,
+                    "Object tracking still running — wait for progress to finish",
                 )
-            except Exception:
-                session["object_track_progress"] = {
-                    "status": "error",
-                    "frame": 0,
-                    "total": result.frame_count,
-                    "percent": 0.0,
-                }
-                raise
-            session["object_track"] = object_track
-            session["object_track_key"] = cache_key
-            session["object_track_progress"] = {
-                "status": "done",
-                "frame": result.frame_count,
-                "total": result.frame_count,
-                "percent": 100.0,
-                "mode": object_track.mode,
-            }
-            logger.info(
-                "Object track finished for %s mode=%s degraded=%s",
-                video_id, object_track.mode, object_track.degraded,
+            raise HTTPException(
+                409,
+                "Object track missing — call /api/track-object first",
             )
 
-        curve = extract_relative_curve(result, object_track, lm_ids)
-        funscript = generator.generate_continuous(curve)
+        # Body contact with object (any nearby landmark), tempo-preserving path
+        curve = extract_contact_object_curve(result, object_track)
+        if len(curve) < 10:
+            raise HTTPException(
+                400,
+                "Za mało punktów kontakt↔obiekt — sprawdź ROI penisa/dildo i pose",
+            )
+        funscript = generator.generate_stroke_extrema(curve)
         object_path = object_path_for_overlay(object_track)
         object_mode = object_track.mode
         object_degraded = object_track.degraded
     else:
+        if result is None:
+            raise HTTPException(
+                400,
+                "Brak pose — wgraj wideo i poczekaj na MediaPipe albo zaznacz ROI obiektu",
+            )
         curve = PoseTracker.extract_tracking_curve(result, lm_ids, axis=req.axis)
         funscript = generator.generate(curve)
 
@@ -315,6 +407,46 @@ async def generate_funscript(video_id: str, req: GenerateRequest):
         response["object_mode"] = object_mode
         response["object_degraded"] = object_degraded
     return response
+
+
+@app.post("/api/track-object/{video_id}")
+async def track_object_endpoint(video_id: str, req: TrackObjectRequest):
+    """Start CSRT track of penis/dildo ROI (seed at roi_time_ms, full clip)."""
+    session = sessions.get(video_id)
+    if not session:
+        raise HTTPException(404, "Video not found")
+    if not session.get("filepath"):
+        raise HTTPException(400, "No video file in session")
+    if req.object_roi.w <= 0 or req.object_roi.h <= 0:
+        raise HTTPException(400, "object_roi must have positive w/h")
+
+    roi = ObjectRoi(
+        x=req.object_roi.x,
+        y=req.object_roi.y,
+        w=req.object_roi.w,
+        h=req.object_roi.h,
+    )
+    lm_ids: list[int] = []
+    if req.landmark_ids or req.landmark_group:
+        lm_ids = _resolve_landmark_ids(session, req.landmark_ids, req.landmark_group)
+    return _start_object_track_job(session, video_id, roi, req.roi_time_ms, lm_ids)
+
+
+@app.get("/api/pose-status/{video_id}")
+async def pose_status(video_id: str):
+    session = sessions.get(video_id)
+    if not session:
+        raise HTTPException(404, "Video not found")
+    result = session.get("tracking_result")
+    if result is None:
+        return {"status": "pending", "ready": False}
+    return {
+        "status": "done",
+        "ready": True,
+        "fps": result.fps,
+        "frame_count": result.frame_count,
+        "duration_ms": result.duration_ms,
+    }
 
 
 @app.get("/api/object-track-progress/{video_id}")
@@ -389,6 +521,15 @@ async def get_all_landmarks(video_id: str):
                 "lm": [[lm["x"], lm["y"], lm["visibility"]] for lm in frame.landmarks],
             })
     return {"fps": result.fps, "frames": compact}
+
+
+@app.middleware("http")
+async def no_cache_static(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/js/") or path.startswith("/css/") or path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
 
 
 app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

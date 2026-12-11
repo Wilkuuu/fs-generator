@@ -10,6 +10,8 @@ class App {
         this.currentFunscript = null;
         this.videoFilename = null;
         this.objectRoi = null;
+        this.poseReady = false;
+        this.posePromise = null;
 
         this.player = new VideoPlayer(
             document.getElementById('video-player'),
@@ -52,6 +54,7 @@ class App {
         this.videoTime = document.getElementById('video-time');
         this.videoSeek = document.getElementById('video-seek');
         this.selectedLandmarkInfo = document.getElementById('selected-landmark-info');
+        this.poseStatus = document.getElementById('pose-status');
         this.btnDrawRoi = document.getElementById('btn-draw-roi');
         this.btnDrawRoiVideo = document.getElementById('btn-draw-roi-video');
         this.videoRoiBar = document.getElementById('video-roi-bar');
@@ -107,7 +110,6 @@ class App {
             const name = this.landmarksInfo?.landmark_names?.[idx] || `Landmark ${idx}`;
             this.selectedLandmarkInfo.textContent = `Wybrany: ${name} (#${idx})`;
             this.player.setActiveLandmarks([idx]);
-
             this._addCustomLandmarkOption(idx, name);
         };
 
@@ -118,16 +120,22 @@ class App {
             this._setRoiDrawingUi(false);
             this.btnClearRoi.disabled = false;
             this.roiInfo.textContent =
-                `ROI @ ${(roi.timeMs / 1000).toFixed(1)}s · relative`;
-            this._updateParamVisibility();
+                `Obiekt @ ${(roi.timeMs / 1000).toFixed(1)}s — gotowe (po pose)`;
+            this._updateGenerateEnabled();
+            // Kick object track early while pose may still run
+            this._startObjectTrackBackground().catch(() => {});
         };
+
+        this.trackingGroup.addEventListener('change', () => {
+            this._syncActiveLandmarksFromGroup();
+        });
 
         const toggleRoiDraw = () => {
             const enabling = !this.player.drawingRoi;
             this.player.setDrawingRoi(enabling);
             this._setRoiDrawingUi(enabling);
             if (enabling) {
-                this.roiInfo.textContent = 'Przeciągnij prostokąt na obiekcie';
+                this.roiInfo.textContent = 'Przeciągnij prostokąt wokół penisa / dildo';
             }
         };
 
@@ -140,8 +148,8 @@ class App {
             this.player.setDrawingRoi(false);
             this._setRoiDrawingUi(false);
             this.btnClearRoi.disabled = true;
-            this.roiInfo.textContent = '';
-            this._updateParamVisibility();
+            this.roiInfo.textContent = 'Zaznacz penis / dildo na wideo';
+            this._updateGenerateEnabled();
         });
 
         this.smoothing.addEventListener('input', () => {
@@ -181,19 +189,8 @@ class App {
     async _loadLandmarksInfo() {
         try {
             this.landmarksInfo = await api.getLandmarksInfo();
-            this._populateGroups();
         } catch (e) {
             console.error('Failed to load landmarks info:', e);
-        }
-    }
-
-    _populateGroups() {
-        const groups = this.landmarksInfo.simplified_groups;
-        for (const [key, info] of Object.entries(groups)) {
-            const opt = document.createElement('option');
-            opt.value = key;
-            opt.textContent = info.label;
-            this.trackingGroup.appendChild(opt);
         }
     }
 
@@ -209,101 +206,204 @@ class App {
         this.trackingGroup.value = value;
     }
 
+    _syncActiveLandmarksFromGroup() {
+        const groups = this.landmarksInfo?.simplified_groups;
+        const v = this.trackingGroup.value;
+        if (v.startsWith('landmark_')) {
+            this.player.setActiveLandmarks([parseInt(v.replace('landmark_', ''), 10)]);
+            return;
+        }
+        if (groups && groups[v]) {
+            this.player.setActiveLandmarks(groups[v].landmarks);
+            this.selectedLandmarkInfo.textContent = `Effector: ${groups[v].label}`;
+        }
+    }
+
     async _handleFile(file) {
         this.videoFilename = file.name;
-        this._showScreen('processing');
 
         try {
             const { video_id } = await api.uploadVideo(file);
             this.videoId = video_id;
-            this._startProcessing();
+            this.poseReady = false;
+            this._openWorkspaceForRoi();
+            this.posePromise = this._startPoseInBackground();
         } catch (e) {
             alert('Błąd uploadu: ' + e.message);
             this._showScreen('upload');
         }
     }
 
-    _startProcessing() {
-        this.progressFill.style.width = '0%';
-        this.progressText.textContent = '0%';
-        this.processingInfo.textContent = 'Inicjalizacja MediaPipe...';
-
-        api.connectProcessingWS(this.videoId, {
-            onProgress: (data) => {
-                this.progressFill.style.width = data.percent + '%';
-                this.progressText.textContent = Math.round(data.percent) + '%';
-                this.processingInfo.textContent =
-                    `Klatka ${data.frame} / ${data.total} | ${this._formatTime(data.timestamp_ms / 1000)}`;
-            },
-            onComplete: (data) => {
-                this.suggestedGroup = data.suggested_group;
-                this._onProcessingComplete(data);
-            },
-            onError: (msg) => {
-                alert('Błąd przetwarzania: ' + msg);
-                this._showScreen('upload');
-            },
+    _startPoseInBackground() {
+        return new Promise((resolve, reject) => {
+            if (this.poseStatus) this.poseStatus.textContent = 'Pose: przetwarzanie…';
+            api.connectProcessingWS(this.videoId, {
+                onProgress: (data) => {
+                    if (this.poseStatus) {
+                        this.poseStatus.textContent = `Pose: ${Math.round(data.percent || 0)}%`;
+                    }
+                },
+                onComplete: async (data) => {
+                    this.poseReady = true;
+                    this.suggestedGroup = data.suggested_group;
+                    this.statFrames.textContent = data.frame_count;
+                    this.statFps.textContent = data.fps?.toFixed?.(1) || data.fps;
+                    if (this.poseStatus) this.poseStatus.textContent = 'Pose: gotowe';
+                    try {
+                        const lm = await api.getAllLandmarks(this.videoId);
+                        this.player.setLandmarkData(lm);
+                        this._syncActiveLandmarksFromGroup();
+                    } catch (e) {
+                        console.warn('Landmark overlay failed', e);
+                    }
+                    this._updateGenerateEnabled();
+                    resolve(data);
+                },
+                onError: (msg) => {
+                    if (this.poseStatus) this.poseStatus.textContent = `Pose: błąd — ${msg}`;
+                    reject(new Error(msg));
+                },
+            });
         });
     }
 
-    async _onProcessingComplete(info) {
-        this.statFrames.textContent = info.total_tracked_frames;
-        this.statFps.textContent = Math.round(info.fps);
-        this.statDuration.textContent = this._formatTime(info.duration_ms / 1000);
+    _openWorkspaceForRoi() {
+        this.currentFunscript = null;
+        this.objectRoi = null;
+        this.player.clearObjectRoi();
+        this.player.setLandmarkData(null);
+        this.timeline.setActions([]);
+        this.btnExport.disabled = true;
+        this.btnClearRoi.disabled = true;
+        this.statFrames.textContent = '-';
+        this.statFps.textContent = '-';
+        this.statActions.textContent = '-';
+        this.statDuration.textContent = '-';
+        this.trackingGroup.value = 'right_hand';
+        this.selectedLandmarkInfo.textContent = 'Effector: Prawa dłoń';
+        this.roiInfo.textContent = 'Zaznacz penis / dildo, potem Generuj';
+        if (this.poseStatus) this.poseStatus.textContent = 'Pose: start…';
 
         this.player.loadVideo(api.getVideoUrl(this.videoId));
-        this.timeline.setDuration(info.duration_ms);
-
-        if (this.suggestedGroup) {
-            this.trackingGroup.value = this.suggestedGroup;
-        }
-
-        try {
-            const landmarkData = await api.getAllLandmarks(this.videoId);
-            this.player.setLandmarkData(landmarkData);
-
-            const groups = this.landmarksInfo?.simplified_groups || {};
-            const group = groups[this.suggestedGroup];
-            if (group) {
-                this.player.setActiveLandmarks(group.landmarks);
-                this.selectedLandmarkInfo.textContent =
-                    `Auto: ${group.label}`;
-            }
-        } catch (e) {
-            console.error('Failed to load landmark data:', e);
-        }
+        this.player.video.addEventListener('loadedmetadata', () => {
+            const dur = this.player.duration || 0;
+            this.statDuration.textContent = this._formatTime(dur);
+            this.timeline.setDuration(dur * 1000);
+        }, { once: true });
 
         this._showScreen('workspace');
-        await this._generate();
+        this._updateGenerateEnabled();
+        this.player.setDrawingRoi(true);
+        this._setRoiDrawingUi(true);
+    }
+
+    _updateGenerateEnabled() {
+        const ready = !!this.objectRoi && !!this.videoId;
+        this.btnGenerate.disabled = !ready;
+        this.btnGenerate.title = ready
+            ? (this.poseReady
+                ? 'Śledź obiekt + kończynę → funscript'
+                : 'Pose jeszcze w tle — Generuj poczeka na pose')
+            : 'Najpierw zaznacz penis / dildo';
     }
 
     _setRoiDrawingUi(enabling) {
         this.btnDrawRoi.classList.toggle('active', enabling);
         this.btnDrawRoiVideo.classList.toggle('active', enabling);
-        this.btnDrawRoi.textContent = enabling ? 'Rysuj na wideo…' : 'Zaznacz ROI';
+        this.btnDrawRoi.textContent = enabling ? 'Rysuj na wideo…' : 'Zaznacz obiekt';
         this.btnDrawRoiVideo.textContent = enabling
             ? 'Rysuj prostokąt…'
-            : 'Zaznacz obszar obiektu';
+            : 'Zaznacz penis / dildo';
     }
 
-    _updateParamVisibility() {
-        const relative = !!this.objectRoi;
-        this.paramPeakLabels.forEach((el) => {
-            el.classList.toggle('hidden-param', relative);
-        });
+    _landmarkPayload() {
+        const groupValue = this.trackingGroup.value;
+        if (groupValue.startsWith('landmark_')) {
+            return { landmark_ids: [parseInt(groupValue.replace('landmark_', ''), 10)] };
+        }
+        return { landmark_group: groupValue || 'right_hand' };
+    }
+
+    _objectRoiPayload() {
+        return {
+            object_roi: {
+                x: this.objectRoi.x,
+                y: this.objectRoi.y,
+                w: this.objectRoi.w,
+                h: this.objectRoi.h,
+            },
+            roi_time_ms: this.objectRoi.timeMs || 0,
+            ...this._landmarkPayload(),
+        };
+    }
+
+    async _startObjectTrackBackground() {
+        if (!this.objectRoi || !this.videoId) return;
+        await api.startObjectTrack(this.videoId, this._objectRoiPayload());
+    }
+
+    async _waitForObjectTrack() {
+        const started = await api.startObjectTrack(this.videoId, this._objectRoiPayload());
+        if (started.status === 'done') {
+            this.roiInfo.textContent = 'Obiekt · track z cache';
+            return;
+        }
+
+        this.roiInfo.textContent = 'Śledzenie obiektu: 0%';
+        this.btnGenerate.textContent = 'Śledzenie 0%';
+
+        for (;;) {
+            await new Promise((r) => setTimeout(r, 400));
+            const p = await api.getObjectTrackProgress(this.videoId);
+            if (p.status === 'error') {
+                throw new Error(p.message || 'Object tracking failed');
+            }
+            const pct = Math.round(p.percent || 0);
+            this.roiInfo.textContent =
+                `Śledzenie obiektu: ${pct}%` +
+                (p.total ? ` (${p.frame}/${p.total})` : '');
+            this.btnGenerate.textContent = `Śledzenie ${pct}%`;
+            if (p.status === 'done') return;
+        }
+    }
+
+    async _waitForPose() {
+        if (this.poseReady) return;
+        this.btnGenerate.textContent = 'Czekam na pose…';
+        if (this.posePromise) {
+            await this.posePromise;
+            return;
+        }
+        // Fallback poll
+        for (;;) {
+            const s = await api.getPoseStatus(this.videoId);
+            if (s.ready) {
+                this.poseReady = true;
+                return;
+            }
+            await new Promise((r) => setTimeout(r, 500));
+        }
     }
 
     async _generate() {
-        this.btnGenerate.disabled = true;
-        this.btnGenerate.textContent = this.objectRoi ? 'Śledzenie obiektu…' : 'Generowanie...';
+        if (!this.objectRoi) {
+            alert('Najpierw zaznacz penis / dildo na wideo.');
+            this.player.setDrawingRoi(true);
+            this._setRoiDrawingUi(true);
+            return;
+        }
 
-        let progressTimer = null;
+        this.btnGenerate.disabled = true;
+        this.btnGenerate.textContent = 'Przygotowanie…';
+
         try {
-            const groupValue = this.trackingGroup.value;
-            const relative = !!this.objectRoi;
+            await this._waitForPose();
+            await this._waitForObjectTrack();
+            this.btnGenerate.textContent = 'Generowanie…';
+
             const config = {
                 axis: 'y',
-                mode: relative ? 'relative' : 'landmark',
+                mode: 'object-relative',
                 smoothing_window: parseInt(this.smoothing.value),
                 smoothing_poly: 3,
                 invert: this.invertY.checked,
@@ -313,45 +413,22 @@ class App {
                 peak_prominence: parseFloat(this.peakProminence.value),
                 highpass_cutoff: parseFloat(this.highpass.value),
                 stroke_amplify: parseFloat(this.amplify.value),
-            };
-
-            if (relative) {
-                config.object_roi = {
+                object_roi: {
                     x: this.objectRoi.x,
                     y: this.objectRoi.y,
                     w: this.objectRoi.w,
                     h: this.objectRoi.h,
-                };
-                config.roi_time_ms = this.objectRoi.timeMs || 0;
-                this.roiInfo.textContent = 'Śledzenie obiektu: 0%';
-                progressTimer = setInterval(async () => {
-                    try {
-                        const p = await api.getObjectTrackProgress(this.videoId);
-                        if (p.status === 'running') {
-                            this.roiInfo.textContent =
-                                `Śledzenie obiektu: ${Math.round(p.percent || 0)}%`;
-                            this.btnGenerate.textContent =
-                                `Śledzenie ${Math.round(p.percent || 0)}%`;
-                        }
-                    } catch (_) { /* ignore poll errors */ }
-                }, 500);
-            }
-
-            if (groupValue === 'auto') {
-                // backend auto-detects
-            } else if (groupValue.startsWith('landmark_')) {
-                config.landmark_ids = [parseInt(groupValue.replace('landmark_', ''))];
-            } else {
-                config.landmark_group = groupValue;
-            }
+                },
+                roi_time_ms: this.objectRoi.timeMs || 0,
+                ...this._landmarkPayload(),
+            };
 
             const result = await api.generateFunscript(this.videoId, config);
             this.currentFunscript = result.funscript;
 
             if (result.object_path) {
                 this.player.setObjectPath(result.object_path);
-                const modeLabel = result.object_mode === 'static' ? 'statyczny' : 'ruchomy';
-                let info = `ROI · obiekt ${modeLabel}`;
+                let info = 'Obiekt + kończyna · kontakt → 0–99';
                 if (result.object_degraded) info += ' · częściowa utrata trackera';
                 this.roiInfo.textContent = info;
             }
@@ -362,9 +439,8 @@ class App {
         } catch (e) {
             alert('Błąd generowania: ' + e.message);
         } finally {
-            if (progressTimer) clearInterval(progressTimer);
-            this.btnGenerate.disabled = false;
             this.btnGenerate.textContent = 'Generuj Funscript';
+            this._updateGenerateEnabled();
         }
     }
 
@@ -394,6 +470,8 @@ class App {
         this.videoId = null;
         this.currentFunscript = null;
         this.objectRoi = null;
+        this.poseReady = false;
+        this.posePromise = null;
         this.player.setLandmarkData(null);
         this.player.clearObjectRoi();
         this.player.setDrawingRoi(false);
@@ -401,12 +479,14 @@ class App {
         this.btnExport.disabled = true;
         this.selectedLandmarkInfo.textContent = '';
         this.roiInfo.textContent = '';
+        if (this.poseStatus) this.poseStatus.textContent = '';
         this.btnClearRoi.disabled = true;
         this._setRoiDrawingUi(false);
-        this._updateParamVisibility();
+        this._updateGenerateEnabled();
 
         const customs = this.trackingGroup.querySelectorAll('option[value^="landmark_"]');
         customs.forEach(o => o.remove());
+        this.trackingGroup.value = 'right_hand';
 
         this._showScreen('upload');
     }

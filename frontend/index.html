@@ -4,12 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FS Generator</title>
-    <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/style.css?v=6">
 </head>
 <body>
     <header>
         <h1>FS Generator</h1>
-        <span class="version">v0.1 MVP</span>
+        <span class="version">v0.5</span>
     </header>
 
     <main>
@@ -43,7 +43,7 @@
                     <video id="video-player" crossorigin="anonymous"></video>
                     <canvas id="pose-overlay"></canvas>
                     <div id="video-roi-bar" class="video-roi-bar hidden">
-                        <button id="btn-draw-roi-video" type="button">Zaznacz obszar obiektu</button>
+                        <button id="btn-draw-roi-video" type="button">Zaznacz penis / dildo</button>
                     </div>
                     <div class="video-controls">
                         <button id="btn-play-pause" title="Play/Pause">&#9654;</button>
@@ -53,27 +53,31 @@
                 </div>
 
                 <div class="controls-panel">
-                    <section class="control-group">
-                        <h3>Punkt śledzenia</h3>
-                        <select id="tracking-group">
-                            <option value="auto">Auto (najlepszy)</option>
-                        </select>
-                        <div class="landmark-click-hint">
-                            Lub kliknij na landmark w wideo
-                        </div>
-                        <div id="selected-landmark-info" class="info-badge"></div>
-                    </section>
-
                     <section class="control-group object-roi">
-                        <h3>Obiekt (ROI)</h3>
+                        <h3>Penis / dildo (referencja)</h3>
                         <div class="roi-actions">
-                            <button id="btn-draw-roi" class="btn-secondary" type="button">Zaznacz ROI</button>
+                            <button id="btn-draw-roi" class="btn-secondary" type="button">Zaznacz obiekt</button>
                             <button id="btn-clear-roi" class="btn-outline" type="button" disabled>Wyczyść</button>
                         </div>
                         <div id="roi-info" class="info-badge"></div>
                         <div class="landmark-click-hint">
-                            Albo przycisk na wideo → przeciągnij prostokąt na obiekcie
+                            Zaznacz penis/dildo → wybierz kończynę → Generuj.
+                            Pose liczy się w tle; cisza gdy ręka/stopa daleko od obiektu.
                         </div>
+                        <div id="selected-landmark-info" class="info-badge"></div>
+                        <div id="pose-status" class="info-badge">Pose: oczekiwanie…</div>
+                    </section>
+
+                    <section class="control-group" id="landmark-section">
+                        <h3>Kończyna (effector)</h3>
+                        <select id="tracking-group">
+                            <option value="right_hand">Prawa dłoń</option>
+                            <option value="left_hand">Lewa dłoń</option>
+                            <option value="right_foot">Prawa stopa</option>
+                            <option value="left_foot">Lewa stopa</option>
+                            <option value="hands">Obie dłonie</option>
+                            <option value="feet">Obie stopy</option>
+                        </select>
                     </section>
 
                     <section class="control-group">
@@ -110,7 +114,7 @@
 
                     <section class="control-group">
                         <h3>Akcje</h3>
-                        <button id="btn-generate" class="btn-primary">Generuj Funscript</button>
+                        <button id="btn-generate" class="btn-primary" disabled title="Najpierw zaznacz ROI">Generuj Funscript</button>
                         <button id="btn-export" class="btn-secondary" disabled>Eksportuj .funscript</button>
                         <button id="btn-new-video" class="btn-outline">Nowe wideo</button>
                     </section>
@@ -139,6 +143,6 @@
         </div>
     </main>
 
-    <script type="module" src="/js/app.js"></script>
+    <script type="module" src="/js/app.js?v=6"></script>
 </body>
 </html>

@@ -55,6 +55,17 @@ Simplified groups in `SIMPLIFIED_GROUPS` (head, hands, feet, hips, knees).
 
 ## Extension Points (TODO for future agents)
 
+### Funscript v2 quality (priority)
+Offline pipeline writes `final.v1.funscript` (fallback, OFS-style extrema — currently preferred)
+and experimental `final.v2.funscript` (`generate_absolute_shaft` — tip/base timing + denser fast beats).
+
+**v2 is acceptable but still broken in practice — fix next:**
+- **Gubi amplitudy** — in places the stroke does not stay full 0↔99 / feels weak vs real motion
+- **Nie odczytuje patternu** — misses stroke rhythm/tempo, especially in fast or repeating sections
+- **Dziwne przerwy w schemacie** — invents odd gaps / breaks in the action pattern mid-stroke
+
+Keep `final.v1` as the emergency default until v2 matches or beats it on amplitude, pattern, and continuity.
+
 ### Multi-Axis Support
 Currently only Y-axis tracking. The architecture supports adding:
 - **X-axis** (lateral movement) → L1/surge axis
