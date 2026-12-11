@@ -185,7 +185,8 @@ main {
     pointer-events: none;
 }
 
-#pose-overlay.clickable {
+#pose-overlay.clickable,
+#pose-overlay.drawing-roi {
     pointer-events: auto;
     cursor: crosshair;
 }
@@ -347,6 +348,73 @@ input[type="checkbox"] {
 }
 
 .info-badge:empty { display: none; }
+
+.control-group.object-roi {
+    padding: 12px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: rgba(233, 69, 96, 0.08);
+}
+
+.control-group.object-roi h3 {
+    color: var(--accent);
+}
+
+.roi-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.roi-actions .btn-secondary,
+.roi-actions .btn-outline {
+    width: auto;
+    flex: 1;
+    margin-top: 0;
+    padding: 8px 6px;
+    font-size: 0.8rem;
+}
+
+.roi-actions .btn-secondary.active {
+    background: rgba(100, 255, 218, 0.15);
+    border-color: var(--success);
+    color: var(--success);
+}
+
+.param-peak.hidden-param {
+    display: none;
+}
+
+.video-roi-bar {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 5;
+    display: flex;
+    gap: 8px;
+}
+
+.video-roi-bar button {
+    padding: 8px 12px;
+    background: rgba(15, 15, 26, 0.85);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.video-roi-bar button:hover {
+    background: rgba(233, 69, 96, 0.25);
+}
+
+.video-roi-bar button.active {
+    border-color: var(--success);
+    color: var(--success);
+}
+
+.video-roi-bar.hidden {
+    display: none;
+}
 
 /* Buttons */
 

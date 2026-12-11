@@ -42,6 +42,9 @@
                 <div class="video-container">
                     <video id="video-player" crossorigin="anonymous"></video>
                     <canvas id="pose-overlay"></canvas>
+                    <div id="video-roi-bar" class="video-roi-bar hidden">
+                        <button id="btn-draw-roi-video" type="button">Zaznacz obszar obiektu</button>
+                    </div>
                     <div class="video-controls">
                         <button id="btn-play-pause" title="Play/Pause">&#9654;</button>
                         <span id="video-time">0:00 / 0:00</span>
@@ -61,6 +64,18 @@
                         <div id="selected-landmark-info" class="info-badge"></div>
                     </section>
 
+                    <section class="control-group object-roi">
+                        <h3>Obiekt (ROI)</h3>
+                        <div class="roi-actions">
+                            <button id="btn-draw-roi" class="btn-secondary" type="button">Zaznacz ROI</button>
+                            <button id="btn-clear-roi" class="btn-outline" type="button" disabled>Wyczyść</button>
+                        </div>
+                        <div id="roi-info" class="info-badge"></div>
+                        <div class="landmark-click-hint">
+                            Albo przycisk na wideo → przeciągnij prostokąt na obiekcie
+                        </div>
+                    </section>
+
                     <section class="control-group">
                         <h3>Parametry</h3>
                         <label>
@@ -68,17 +83,17 @@
                             <input type="range" id="smoothing" min="3" max="51" value="15" step="2">
                             <span id="smoothing-val">15</span>
                         </label>
-                        <label>
+                        <label class="param-peak">
                             Min. odległość peaków (ms)
                             <input type="range" id="peak-distance" min="50" max="1000" value="150" step="10">
                             <span id="peak-distance-val">150</span>
                         </label>
-                        <label>
+                        <label class="param-peak">
                             Czułość peaków
                             <input type="range" id="peak-prominence" min="0.005" max="0.2" value="0.02" step="0.005">
                             <span id="peak-prominence-val">0.020</span>
                         </label>
-                        <label>
+                        <label class="param-peak">
                             Filtr dryfu (Hz)
                             <input type="range" id="highpass" min="0.02" max="1.0" value="0.1" step="0.01">
                             <span id="highpass-val">0.10</span>

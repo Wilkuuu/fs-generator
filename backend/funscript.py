@@ -59,6 +59,93 @@ class FunscriptGenerator:
             }
         }
 
+    def generate_continuous(
+        self,
+        tracking_curve: list[dict],
+        max_dt_ms: float = 100.0,
+        percentile_clip: bool = True,
+    ) -> dict:
+        """Map smoothed relative/absolute curve to funscript without peak remapping.
+        Preserves motion shape and amplitude (normalized to range)."""
+        if not tracking_curve or len(tracking_curve) < 2:
+            return self._empty_funscript()
+
+        times = np.array([p["at"] for p in tracking_curve], dtype=float)
+        values = np.array([p["value"] for p in tracking_curve], dtype=float)
+
+        if self.config.invert:
+            values = -values
+
+        values = self._smooth(values)
+        values = self._normalize_percentile(values) if percentile_clip else self._normalize_full_range(values)
+
+        if self.config.stroke_amplify != 1.0:
+            center = 0.5
+            values = center + (values - center) * self.config.stroke_amplify
+            values = np.clip(values, 0.0, 1.0)
+
+        rng_min = self.config.range_min
+        rng_max = self.config.range_max
+        rng_span = rng_max - rng_min
+
+        positions = np.round(values * rng_span + rng_min).astype(int)
+        positions = np.clip(positions, rng_min, rng_max)
+
+        actions = self._downsample_continuous(times, positions, max_dt_ms=max_dt_ms)
+
+        return {
+            "version": "1.0",
+            "inverted": False,
+            "range": rng_span,
+            "actions": actions,
+            "metadata": {
+                "creator": "FS-Generator",
+                "type": "continuous",
+            },
+        }
+
+    def _normalize_percentile(self, values: np.ndarray, lo: float = 2.0, hi: float = 98.0) -> np.ndarray:
+        """Normalize using percentiles to reduce outlier influence."""
+        v_lo = float(np.percentile(values, lo))
+        v_hi = float(np.percentile(values, hi))
+        span = v_hi - v_lo
+        if span < 1e-8:
+            return self._normalize_full_range(values)
+        normalized = (values - v_lo) / span
+        return np.clip(normalized, 0.0, 1.0)
+
+    def _downsample_continuous(
+        self,
+        times: np.ndarray,
+        positions: np.ndarray,
+        max_dt_ms: float = 100.0,
+        min_delta_pos: int = 1,
+    ) -> list[dict]:
+        """Keep samples when position changes or time gap exceeds max_dt_ms."""
+        if len(times) == 0:
+            return []
+
+        actions = [{"at": int(times[0]), "pos": int(positions[0])}]
+        last_at = times[0]
+        last_pos = int(positions[0])
+
+        for i in range(1, len(times) - 1):
+            t = times[i]
+            pos = int(positions[i])
+            if abs(pos - last_pos) >= min_delta_pos or (t - last_at) >= max_dt_ms:
+                actions.append({"at": int(t), "pos": pos})
+                last_at = t
+                last_pos = pos
+
+        last_t = int(times[-1])
+        last_p = int(positions[-1])
+        if not actions or actions[-1]["at"] != last_t:
+            actions.append({"at": last_t, "pos": last_p})
+        elif actions[-1]["pos"] != last_p:
+            actions[-1]["pos"] = last_p
+
+        return actions
+
     def _remove_drift(self, values: np.ndarray, sample_rate: float) -> np.ndarray:
         """High-pass filter to remove slow positional drift, keeping only oscillations."""
         cutoff = self.config.highpass_cutoff

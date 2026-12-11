@@ -43,6 +43,12 @@ export async function generateFunscript(videoId, config) {
     return res.json();
 }
 
+export async function getObjectTrackProgress(videoId) {
+    const res = await fetch(`${BASE}/api/object-track-progress/${videoId}`);
+    if (!res.ok) throw new Error(`Progress failed: ${res.statusText}`);
+    return res.json();
+}
+
 export async function getAllLandmarks(videoId) {
     const res = await fetch(`${BASE}/api/all-landmarks/${videoId}`);
     if (!res.ok) throw new Error(`Failed to get landmarks: ${res.statusText}`);
